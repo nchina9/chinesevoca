@@ -1319,18 +1319,22 @@ function makePlaque(){
   p.position.set(0, 3.38, 16.4); p.rotation.x = -.38; p.scale.setScalar(.85); scene.add(p);
   plaque = {canvas:sc, tex, text:'', tone:'idle', zh:false};
 }
-function setSign(text, tone='idle', zh=null){
-  if(!plaque) return; if(text!=null) plaque.text = text; if(zh!=null) plaque.zh = zh; plaque.tone = tone;
+function setSign(text, tone='idle', zh=null, py=null){
+  if(!plaque) return; if(text!=null){ plaque.text = text; plaque.py = py||''; } if(zh!=null) plaque.zh = zh; if(py!=null) plaque.py = py; plaque.tone = tone;
   const c = plaque.canvas, g = c.getContext('2d'), W = c.width, H = c.height;
   const bg = {idle:['#6e1a12','#e8b84a'], ok:['#0f4a36','#7dffc0'], bad:['#2e0b0b','#ff7b6b']}[tone];
   const grd = g.createLinearGradient(0,0,0,H); grd.addColorStop(0, bg[0]); grd.addColorStop(1, '#1a0806'); g.fillStyle = grd; g.fillRect(0,0,W,H);
   g.strokeStyle = bg[1]; g.lineWidth = 10; g.strokeRect(12,12,W-24,H-24); g.lineWidth = 3; g.strokeRect(30,30,W-60,H-60);
   g.fillStyle = bg[1]; [[30,30],[W-30,30],[30,H-30],[W-30,H-30]].forEach(([x,y])=>{ g.beginPath(); g.moveTo(x,y-14); g.lineTo(x+14,y); g.lineTo(x,y+14); g.lineTo(x-14,y); g.fill(); });
   const font = plaque.zh ? ZH_FONT : KO_FONT;
-  let size = 150; g.font = `900 ${size}px ${font}`;
-  while(g.measureText(plaque.text).width > W-120 && size>40){ size -= 6; g.font = `900 ${size}px ${font}`; }
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff6dc';
-  g.shadowColor = bg[1]; g.shadowBlur = 22; g.fillText(plaque.text, W/2, H/2+6); g.shadowBlur = 0;
+  const hasPy = !!plaque.py; let size = hasPy ? 118 : 150; g.font = `900 ${size}px ${font}`;
+  while(g.measureText(plaque.text).width > W-120 && size>36){ size -= 6; g.font = `900 ${size}px ${font}`; }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  let ty = H/2+6;
+  if(hasPy){ let ps = 52; g.font = `700 ${ps}px ${KO_FONT}`; while(g.measureText(plaque.py).width > W-120 && ps>22){ ps -= 3; g.font = `700 ${ps}px ${KO_FONT}`; }
+    g.fillStyle = '#f3d79a'; g.fillText(plaque.py, W/2, H*0.30); ty = H*0.63; g.font = `900 ${size}px ${font}`; }
+  g.fillStyle = '#fff6dc';
+  g.shadowColor = bg[1]; g.shadowBlur = 22; g.fillText(plaque.text, W/2, ty); g.shadowBlur = 0;
   plaque.tex.needsUpdate = true;
 }
 function resize(){ if(!R) return; const w=innerWidth, h=innerHeight; R.setSize(w,h); camera.aspect=w/h; camera.fov = w<h? 75:55; camera.updateProjectionMatrix(); const hs = w<h ? Math.max(2.0, 3.2*Math.min(1, (w/h)/0.75)) : 3.2; if(heroes) heroes.forEach((hh,i)=>{ hh.position.x=(i-1.5)*hs; }); }
@@ -1589,7 +1593,8 @@ function toneVariants(py, n=2){   // 같은 병음, 다른 성조 → 성조 구
   }
   return [...out];
 }
-function optText(x, mode){ return mode==='ko' ? {text:x[1], zh:false} : mode==='py' ? {text:x[3], zh:false} : {text:x[0], zh:true, sub: opts.pyShow==='1' ? x[3] : ''}; }
+const pyOn = w => opts.pyShow==='1' || w[2]===6;   // 생활중국어 단원은 설정과 관계없이 병음 표시
+function optText(x, mode){ return mode==='ko' ? {text:x[1], zh:false} : mode==='py' ? {text:x[3], zh:false} : {text:x[0], zh:true, sub: pyOn(x) ? x[3] : ''}; }
 function buildQuestions(list){
   return list.map(w=>{
     const mode = opts.mode==='mix' ? ['ko','zh','py'][Math.floor(Math.random()*3)] : opts.mode;
@@ -1652,8 +1657,8 @@ function nextQ(){
   $('#qMode').textContent = q.mode==='ko' ? '한글 뜻 맞추기 — 알맞은 뜻이 적힌 적을 물리쳐라!' : q.mode==='zh' ? '한자 맞추기 — 알맞은 한자가 적힌 적을 물리쳐라!' : '병음 맞추기 — 성조까지 맞는 병음을 골라라!';
   $('#qText').textContent = showZh ? q.w[0] : q.w[1];
   $('#qText').classList.toggle('zh', showZh);
-  $('#qPy').textContent = q.mode==='ko' && opts.pyShow==='1' ? q.w[3] : q.mode==='py' ? q.w[1] : '';
-  setSign(showZh ? q.w[0] : q.w[1], 'idle', showZh);
+  $('#qPy').textContent = q.mode==='ko' && pyOn(q.w) ? q.w[3] : q.mode==='py' ? q.w[1] : '';
+  setSign(showZh ? q.w[0] : q.w[1], 'idle', showZh, q.mode==='ko' && pyOn(q.w) ? q.w[3] : '');
   $('#qText').classList.toggle('say', showZh); if(showZh) $('#qText').dataset.say = q.w[0]; else delete $('#qText').dataset.say;
   const hk = heroKey(); $('#qWho').textContent = `출전: ${HERO_INFO[hk].name} — ${HERO_INFO[hk].verb}`;
   $('#qLv').innerHTML = `<span class="lv lv${q.w[2]}">${LV_NAME[q.w[2]]} · ${esc(SUB(q.w))}</span>`;
@@ -1682,10 +1687,10 @@ function answer(correct, timedOut=false){
     G.score += gain;
     let msg = `격파! +${gain}`;
     if(p[3]>=3 && !p[5]){ p[5]=1; G.mastered.push(q.w); msg = `🏆 완전 학습! +${gain}`; }
-    flash.textContent = msg; flash.style.color = '#7dffb0'; setSign(null, 'ok');
+    flash.textContent = msg; flash.style.color = '#7dffb0'; setSign(null, 'ok', null, q.mode==='py' && q.w[2]===6 ? q.w[3] : null);
   } else {
     p[2]++; p[3]=0; G.wrong++; G.combo=0; G.wrongs.push(q.w);
-    flash.textContent = '🛡️ 막혔다!'; flash.style.color = '#ff7b7b'; setSign(null, 'bad');
+    flash.textContent = '🛡️ 막혔다!'; flash.style.color = '#ff7b7b'; setSign(null, 'bad', null, q.mode==='py' && q.w[2]===6 ? q.w[3] : null);
     const r=$('#reveal'); r.innerHTML = `정답: <b class="zh">${esc(q.w[0])}</b> <span style="color:#f3d79a">${esc(q.w[3])}</span> = ${esc(q.w[1])}`; r.classList.remove('hidden');
     setTimeout(()=>speak(q.w[0], true), 900);
   }
