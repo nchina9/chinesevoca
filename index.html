@@ -502,7 +502,8 @@ const LV_COUNT = Object.fromEntries(LVS.map(L=>[L, WORDS.filter(w=>w[2]===L).len
    ===================================================================== */
 const FB_ON = !!(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId);
 // 영어 게임과 같은 Firebase 프로젝트를 쓰되, 중국어 기록은 아래 두 컬렉션에 따로 저장합니다.
-const C_USERS = 'zh_users', C_CLASSES = 'zh_classes';
+const C_USERS = 'users', C_CLASSES = 'classes';   // 영어 게임과 같은 저장 공간 (규칙 추가 불필요)
+const isZhCode = c => /^ZH[A-Z0-9]{4}$/.test(c||'');   // 중국어 반 코드는 ZH로 시작
 let fb = null;           // {auth, db, mod}
 let user = null;         // {uid, name, photo, cloud}
 // prog[word] = [출제수, 정답수, 오답수, 현재연속, 최고연속, 완전학습(0/1), 마지막시각]
@@ -554,7 +555,8 @@ async function loadUserData(){
   if(user.cloud){
     try{
       const snap = await fb.F.getDoc(fb.F.doc(fb.db,C_USERS,user.uid));
-      const cloud = snap.exists() ? snap.data() : null;
+      const raw = snap.exists() ? snap.data() : null;
+      const cloud = user.role==='teacher' ? (raw && raw.zh || null) : raw;
       data = mergeData(cloud, local);
       setSync('☁️ 동기화됨');
     }catch(e){ console.error(e); data = normalize(local); setSync('⚠️ 오프라인'); }
@@ -582,7 +584,8 @@ function save(immediate=false){
       setSync('⏳ 저장 중');
       const s = summary(), doc = {...data, name:user.name, role:user.role, updated: Date.now(), summary:{seen:s.seen, cor:s.cor, wrong:s.tot-s.cor, s1:s.s1, s2:s.s2, s3:s.s3}};
       if(user.role==='student') Object.assign(doc, {sid:user.sid, classCode:user.classCode, teacherUid:user.teacherUid||null});
-      await fb.F.setDoc(fb.F.doc(fb.db,C_USERS,user.uid), doc);
+      if(user.role==='teacher') await fb.F.setDoc(fb.F.doc(fb.db,C_USERS,user.uid), {zh:doc}, {merge:true});   // 영어 기록은 건드리지 않음
+      else await fb.F.setDoc(fb.F.doc(fb.db,C_USERS,user.uid), doc);
       setSync('☁️ 동기화됨');
     }catch(e){ console.error(e); setSync('⚠️ 저장 실패'); }
   };
@@ -643,8 +646,8 @@ $('#sBtn').onclick = async ()=>{
   if(pin.length<4){ $('#sPin').focus(); return toast('비밀번호는 4자리 이상으로 정하세요'); }
   const btn = $('#sBtn'); btn.disabled = true; btn.textContent = '확인 중…';
   try{
-    const cls = await getClass(code);
-    if(!cls){ toast('반 코드를 찾을 수 없습니다. 선생님께 확인하세요.', 3500); return; }
+    const cls = isZhCode(code) ? await getClass(code) : null;
+    if(!cls){ toast(isZhCode(code) ? '반 코드를 찾을 수 없습니다. 선생님께 확인하세요.' : '중국어 게임 반 코드가 아닙니다(ZH로 시작). 선생님께 확인하세요.', 3500); return; }
     pendingStudent = {code, sid, name, cls, isNew:false};
     await fb.A.setPersistence(fb.auth, fb.A.browserSessionPersistence);   // 탭을 닫으면 로그아웃 (공용 기기 보호)
     const email = stuEmail(code, sid), pw = stuPw(pin);
@@ -746,33 +749,6 @@ function showTab(t){
 
 function subsOf(level, kind=opts.kind){ const out=[]; for(const w of WORDS){ if(level!=='0' && String(w[2])!==level) continue; if(!inSel(w, level, '', kind)) continue; const s=SUB(w); if(!out.includes(s)) out.push(s); } return out; }
 const isS = w => w[5]===1;
-const ZH_RULES = `    match /zh_classes/{code} {
-      allow read: if true;
-      allow create: if request.auth != null && request.resource.data.teacherUid == request.auth.uid;
-      allow update, delete: if request.auth != null && resource.data.teacherUid == request.auth.uid;
-    }
-    match /zh_users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
-      allow read, update: if request.auth != null && resource.data.teacherUid == request.auth.uid;
-    }`;
-function permHelp(e){
-  const perm = e && (e.code==='permission-denied' || /permission/i.test(e.message||''));
-  if(!perm) return `<div class="card">학습 현황을 불러오지 못했습니다. 인터넷 연결을 확인하고 <b>새로고침</b>을 눌러 주세요.<div style="color:var(--ink2);font-size:12px;margin-top:6px">(${esc(e&&(e.code||e.message)||'')})</div></div>`;
-  return `<div class="card perm-help">
-    <h3 style="margin:0 0 8px">🔒 Firebase에 중국어 게임용 규칙을 한 번만 추가해 주세요</h3>
-    <p style="margin:0 0 10px;color:var(--ink2)">게임 파일은 정상입니다. Firebase가 아직 중국어 게임의 저장 공간(zh_classes · zh_users)을 허락하지 않아서 반 정보를 불러오지 못했습니다. 아래 순서대로 한 번만 하면 됩니다.</p>
-    <ol style="margin:0 0 10px 18px;line-height:1.8">
-      <li><a href="https://console.firebase.google.com/" target="_blank" rel="noopener" style="color:var(--gold,#e8b84a)">Firebase 콘솔</a>을 열고 영어 게임에 쓰던 프로젝트를 누릅니다.</li>
-      <li>왼쪽 메뉴 <b>Firestore Database</b> → 위쪽 <b>규칙</b> 탭을 누릅니다.</li>
-      <li>규칙 글 안에서 <code>match /databases/{database}/documents {</code> 줄을 찾고, <b>그 바로 아래 줄</b>에 아래 내용을 붙여넣습니다. 기존 영어 게임 규칙은 지우지 마세요.</li>
-      <li>오른쪽 위 <b>게시</b>를 누르고, 1분 뒤 이 화면에서 <b>새로고침</b>을 누릅니다.</li>
-    </ol>
-    <pre id="zhRules" style="white-space:pre-wrap;font-size:12px;background:#0f0b08;border:1px solid var(--line);border-radius:8px;padding:10px;margin:0 0 8px;user-select:all">${esc(ZH_RULES)}</pre>
-    <button class="btn" id="copyRules">📋 규칙 복사하기</button>
-  </div>`;
-}
-function wirePermHelp(){ const b=$('#copyRules'); if(b) b.onclick=()=>{ (navigator.clipboard? navigator.clipboard.writeText(ZH_RULES) : Promise.reject()).then(()=>toast('규칙을 복사했습니다. Firebase 규칙 탭에 붙여넣으세요.',3000)).catch(()=>{ const r=document.createRange(); r.selectNodeContents($('#zhRules')); const sel=getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('규칙이 선택되었습니다. Ctrl+C로 복사하세요.',3000); }); }; }
-
 function inSel(w, level, sub, kind=opts.kind){ return (level==='0' || String(w[2])===level) && (!sub || SUB(w)===sub) && (kind==='all' || !kind || (kind==='sent')===isS(w)); }
 function poolFor(level, sub=opts.sub){ return WORDS.filter(w => inSel(w, level, sub) && !(getP(K(w))?.[5])); }
 function fillSubSel(sel, level, cur, kind=opts.kind){
@@ -1781,8 +1757,8 @@ async function loadTeacher(){
     F.getDocs(F.query(F.collection(db,C_CLASSES), F.where('teacherUid','==',user.uid))),
     F.getDocs(F.query(F.collection(db,C_USERS), F.where('teacherUid','==',user.uid))),
   ]);
-  T.classes = []; cs.forEach(d=>T.classes.push({code:d.id, ...d.data()})); T.classes.sort((a,b)=>(a.created||0)-(b.created||0));
-  T.students = []; ss.forEach(d=>{ const x = d.data(); if(!x.mergedInto) T.students.push({uid:d.id, ...x}); });
+  T.classes = []; cs.forEach(d=>{ if(isZhCode(d.id)) T.classes.push({code:d.id, ...d.data()}); }); T.classes.sort((a,b)=>(a.created||0)-(b.created||0));
+  T.students = []; ss.forEach(d=>{ const x = d.data(); if(!x.mergedInto && isZhCode(x.classCode)) T.students.push({uid:d.id, ...x}); });
   if(!T.classes.find(c=>c.code===T.cur)) T.cur = T.classes[0]?.code || null;
   T.loaded = true;
 }
@@ -1801,7 +1777,7 @@ const bySid = (a,b)=>String(a.sid||'').localeCompare(String(b.sid||''), undefine
 async function renderTeacher(force=false){
   const root = $('#teacherPanel');
   if(!T.loaded || force){ root.innerHTML = '<div class="card">불러오는 중…</div>';
-    try{ await loadTeacher(); }catch(e){ root.innerHTML = permHelp(e); wirePermHelp(); return; } }
+    try{ await loadTeacher(); }catch(e){ console.error(e); root.innerHTML = `<div class="card">학습 현황을 불러오지 못했습니다. 인터넷 연결을 확인하고 <b>새로고침</b>을 눌러 주세요.</div>`; return; } }
   $('#classSeg').innerHTML = T.classes.map(c=>`<button data-code="${esc(c.code)}" class="${c.code===T.cur?'on':''}">${esc(c.name)} <span style="color:var(--ink3)">${T.students.filter(s=>s.classCode===c.code).length}</span></button>`).join('') || '<span style="color:var(--ink2);padding:6px 8px">아직 만든 반이 없습니다</span>';
   $$('#classSeg button').forEach(b=>b.onclick=()=>{ T.cur=b.dataset.code; tv.wpage=0; renderTeacher(); });
   const c = T.classes.find(x=>x.code===T.cur);
@@ -1970,7 +1946,7 @@ async function mergeStudent(code, sid){
     }catch(e){ toast('합치기 실패: '+(e.code||e.message), 4000); }
   });
 }
-function genCode(){ const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s=''; const r=crypto.getRandomValues(new Uint32Array(6)); for(const x of r) s+=A[x%A.length]; return s; }
+function genCode(){ const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s='ZH'; const r=crypto.getRandomValues(new Uint32Array(4)); for(const x of r) s+=A[x%A.length]; return s; }
 async function createClass(){
   const name = $('#newClassName').value.trim(); if(!name){ $('#newClassName').focus(); return toast('반 이름을 입력하세요 (예: 2학년 3반)'); }
   try{
@@ -1978,7 +1954,7 @@ async function createClass(){
     await fb.F.setDoc(fb.F.doc(fb.db,C_CLASSES,code), {name, teacherUid:user.uid, teacherName:user.name, created:Date.now()});
     $('#newClassName').value=''; T.cur = code; toast(`'${name}' 반을 만들었습니다. QR을 학생들에게 보여 주세요.`, 3000);
     await renderTeacher(true);
-  }catch(e){ if(e.code==='permission-denied'){ $('#teacherPanel').innerHTML=permHelp(e); wirePermHelp(); toast('반 만들기 실패: Firebase 규칙 추가가 필요합니다(아래 안내 참고).', 5000); } else toast('반 만들기 실패: '+(e.code||e.message), 5000); }
+  }catch(e){ console.error(e); toast('반 만들기에 실패했습니다. 잠시 후 다시 시도해 주세요.', 4000); }
 }
 $('#newClassBtn').onclick = createClass;
 $('#newClassName').addEventListener('keydown', e=>{ if(e.key==='Enter') createClass(); });
